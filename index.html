@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Punch Heatmap Demo · Synthetic Geofence Visualizer</title>
+  <meta name="description" content="A demo that maps synthetic mobile clock punches around fictional work sites and checks them against an adjustable geofence radius." />
+
+  <!-- Leaflet: open-source map library (loaded from a CDN, so no npm install is needed). -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Punch Heatmap Demo</h1>
+      <p class="subtitle">Synthetic mobile clock punches vs. an adjustable geofence radius · v3.1</p>
+    </div>
+    <span class="badge" title="No employer or client data is used anywhere in this project.">100% synthetic data</span>
+  </header>
+
+  <!-- v3: built-in quick start -->
+  <details class="quickstart" open>
+    <summary>Quick Start: How to Import &amp; Use</summary>
+    <ol>
+      <li><strong>Get your data.</strong> Export your geo-punch CSV from your WFM system, or click <em>Download Sample CSV</em> to try a 12-row example.</li>
+      <li><strong>Upload and confirm.</strong> Choose the file or drag it onto the upload box. Check the auto-detected columns in the Column Mapper (Latitude, Longitude, and optionally Site, Timestamp, In/Out punches, GPS accuracy), then click <em>Import Punches</em>.</li>
+      <li><strong>Explore.</strong> Switch between <em>Satellite</em>, <em>Street</em> and <em>Simple Plot</em>, slide or type the geofence radius (in meters or feet), and set the <em>Max GPS Accuracy Threshold</em> (default 75 m, like enterprise WFM geofence setup) to see which punches are bad.</li>
+      <li><strong>Test a what-if geofence.</strong> Turn on <em>Click map to move geofence</em> and click a new spot, or type exact latitude/longitude and click <em>Move Pin to Coordinates</em>. Watch <em>Before vs. Proposed Geofence</em> to see how many more (or fewer) punches would be inside before changing anything in your WFM system. The readout also reacts to the accuracy threshold. <em>Reset Pin to Site Default</em> puts it back.</li>
+      <li><strong>Export.</strong> Click <em>Export Anomalies CSV</em> to download every bad punch (outside the geofence or denied for poor GPS accuracy) with its audit class.</li>
+    </ol>
+    <p class="privacy">Privacy: your CSV is read only inside your browser and is never uploaded to any server.</p>
+  </details>
+
+  <main class="layout">
+    <!-- ============ LEFT: controls + KPIs ============ -->
+    <aside class="panel" aria-label="Controls and summary">
+      <section class="card">
+        <h2>Controls</h2>
+
+        <label class="field">
+          <span>Site</span>
+          <select id="siteSelect">
+            <option value="ALL">All fictional sites</option>
+            <!-- Individual sites are added by app.js once the data loads. -->
+          </select>
+        </label>
+
+        <fieldset class="field unit-row">
+          <legend>Radius unit</legend>
+          <div class="segmented" role="radiogroup" aria-label="Radius unit">
+            <label><input type="radio" name="unit" value="m" checked /> meters (m)</label>
+            <label><input type="radio" name="unit" value="ft" /> feet (ft)</label>
+          </div>
+        </fieldset>
+
+        <label class="field">
+          <span>Geofence radius: <strong id="radiusValue">150 m</strong></span>
+          <input type="range" id="radiusSlider" min="50" max="500" step="10" value="150" />
+          <span class="number-row"><input type="number" id="radiusNumber" min="50" max="500" step="1" value="150" aria-label="Geofence radius" /> <span id="radiusUnitLabel">m</span></span>
+          <span class="hint" id="radiusHint">Drag to see how the inside/outside counts change.</span>
+        </label>
+        <button type="button" id="resetRadiusBtn" class="btn btn-ghost">Use each site's default radius</button>
+
+        <label class="field accuracy-threshold">
+          <span>Max GPS Accuracy Threshold: <strong id="accThresholdValue">75 m</strong></span>
+          <input type="range" id="accSlider" min="10" max="200" step="5" value="75" />
+          <span class="number-row"><input type="number" id="accNumber" min="10" max="200" step="1" value="75" aria-label="Max GPS Accuracy Threshold" /> <span id="accUnitLabel">m</span></span>
+          <span class="hint">Like enterprise WFM geofence setup: a punch whose GPS accuracy is worse (larger) than this is denied, even if its position looks inside. Default 75 m; range 10–200 m.</span>
+        </label>
+
+        <fieldset class="field placement">
+          <legend>Custom geofence placement (what-if)</legend>
+          <label class="field" id="placeSiteRow" hidden>
+            <span>Move the geofence for</span>
+            <select id="placeSiteSelect"></select>
+          </label>
+          <button type="button" id="placeModeBtn" class="btn btn-ghost" aria-pressed="false">Click map to move geofence: OFF</button>
+          <div class="coord-row">
+            <label><span>Latitude</span><input type="number" id="pinLat" step="0.000001" aria-label="Geofence latitude" /></label>
+            <label><span>Longitude</span><input type="number" id="pinLng" step="0.000001" aria-label="Geofence longitude" /></label>
+          </div>
+          <div class="mapper-actions">
+            <button type="button" id="applyPinBtn" class="btn btn-primary">Move Pin to Coordinates</button>
+            <button type="button" id="resetPinBtn" class="btn btn-ghost">Reset Pin to Site Default</button>
+          </div>
+          <p class="hint" id="pinStatus"></p>
+          <div class="whatif" aria-live="polite">
+            <div class="whatif-title">Before vs. Proposed Geofence</div>
+            <div class="whatif-grid">
+              <div><span class="kpi-label">Before (default, 75 m accuracy)</span><span class="kpi-value" id="wiBefore">–</span></div>
+              <div><span class="kpi-label">Proposed (accepted)</span><span class="kpi-value" id="wiProposed">–</span></div>
+            </div>
+            <div class="whatif-delta" id="wiDelta">–</div>
+            <p class="hint" id="wiDetail"></p>
+            <p class="hint">Grey dotted ring = before. Blue dashed ring = proposed. Purple pin = moved center.</p>
+          </div>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Show punches</legend>
+          <div class="segmented" role="radiogroup" aria-label="Status filter">
+            <label><input type="radio" name="status" value="ALL" checked /> All</label>
+            <label><input type="radio" name="status" value="INSIDE" /> Inside</label>
+            <label><input type="radio" name="status" value="OUTSIDE" /> Outside</label>
+          </div>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>View</legend>
+          <div class="segmented" role="radiogroup" aria-label="View">
+            <label><input type="radio" name="basemap" value="satellite" checked /> Satellite</label>
+            <label><input type="radio" name="basemap" value="street" /> Street</label>
+            <label><input type="radio" name="basemap" value="plot" /> Simple Plot</label>
+          </div>
+          <span class="hint">Satellite: Esri World Imagery. Street: OpenStreetMap. Both are free and need no API key. Simple Plot: a clean coordinate plot with meter rings and no map tiles, handy offline.</span>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Punch type</legend>
+          <div class="segmented" role="radiogroup" aria-label="Punch type">
+            <label><input type="radio" name="layer" value="in_punch" /> In Punches</label>
+            <label><input type="radio" name="layer" value="out_punch" /> Out Punches</label>
+            <label><input type="radio" name="layer" value="BOTH" checked /> Both</label>
+          </div>
+          <span class="hint">In Punches = clock-in punches. Out Punches = clock-out punches. With Both, Out Punches use their own magenta/orange palette.</span>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Heatmap style</legend>
+          <label class="field">
+            <span>Heat radius: <strong id="heatRadiusValue">22 px</strong></span>
+            <input type="range" id="heatRadiusSlider" min="8" max="50" step="1" value="22" />
+          </label>
+          <label class="field">
+            <span>Heat opacity: <strong id="heatOpacityValue">85%</strong></span>
+            <input type="range" id="heatOpacitySlider" min="10" max="100" step="5" value="85" />
+          </label>
+          <label class="field">
+            <span>Gradient palette</span>
+            <select id="paletteSelect">
+              <option value="thermal">Classic Thermal</option>
+              <option value="cyanBlueRed" selected>Cyan-Blue-Red</option>
+              <option value="satellite">High-Contrast Satellite</option>
+            </select>
+          </label>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Map layers</legend>
+          <label class="check"><input type="checkbox" id="toggleHeat" checked /> Heatmap</label>
+          <label class="check"><input type="checkbox" id="toggleMarkers" checked /> Individual punch markers</label>
+          <label class="check"><input type="checkbox" id="toggleGeofence" checked /> Geofence circles</label>
+          <label class="check"><input type="checkbox" id="toggleBand" /> Highlight "just outside" band (+25 m)</label>
+        </fieldset>
+
+        <button type="button" id="exportBtn" class="btn btn-primary">Export Anomalies CSV</button>
+        <p class="hint">Downloads every visible <em>bad</em> punch (outside the geofence, or denied for poor GPS accuracy), including its audit class.</p>
+      </section>
+
+      <section class="card">
+        <h2>Your own data</h2>
+        <div class="drop-zone" id="dropZone">
+          <label class="field">
+            <span>Upload CSV</span>
+            <input type="file" id="csvUpload" accept=".csv,text/csv" />
+          </label>
+          <p class="hint">Or drag and drop a CSV here.</p>
+        </div>
+        <button type="button" id="sampleCsvBtn" class="btn btn-ghost">Download Sample CSV</button>
+        <p class="hint">Common column names are detected automatically, for example <code>Latitude</code>, <code>Longitude</code>, <code>Location</code>, <code>Punch Time</code>. You confirm them in the Column Mapper before importing. If there is no site column, the center of your points becomes the site. The file is read locally in your browser and never uploaded to a server.</p>
+
+        <div class="mapper" id="mapperPanel" hidden>
+          <h3>Column Mapper</h3>
+          <p class="hint" id="mapperFile"></p>
+          <div class="mapper-fields" id="mapperFields"></div>
+          <p class="hint">Preview (first 3 rows)</p>
+          <div class="preview-wrap" id="mapperPreview"></div>
+          <p class="hint" id="mapperStatus"></p>
+          <div class="mapper-actions">
+            <button type="button" id="importBtn" class="btn btn-primary">Import Punches</button>
+            <button type="button" id="cancelImportBtn" class="btn btn-ghost">Cancel</button>
+          </div>
+        </div>
+        <button type="button" id="resetDataBtn" class="btn btn-ghost" disabled>Reset to Synthetic Demo Data</button>
+        <p class="hint" id="dataSourceNote">Showing the synthetic demo data.</p>
+      </section>
+
+      <section class="card" aria-live="polite">
+        <h2>Summary</h2>
+        <p class="hint layer-note" id="layerNote"></p>
+        <div class="kpis">
+          <div class="kpi"><span class="kpi-label">Punches at selected site(s)</span><span class="kpi-value" id="kpiTotal">–</span></div>
+          <div class="kpi kpi-good"><span class="kpi-label">Inside geofence (by position)</span><span class="kpi-value" id="kpiInside">–</span><span class="kpi-sub" id="kpiInsidePct"></span></div>
+          <div class="kpi kpi-bad"><span class="kpi-label">Outside geofence</span><span class="kpi-value" id="kpiOutside">–</span><span class="kpi-sub" id="kpiOutsidePct"></span></div>
+          <div class="kpi kpi-warn"><span class="kpi-label">Just outside (+25 m)</span><span class="kpi-value" id="kpiBand">–</span></div>
+          <div class="kpi"><span class="kpi-label">Avg. distance outside</span><span class="kpi-value" id="kpiAvgOutside">–</span></div>
+          <div class="kpi"><span class="kpi-label">Farthest outside</span><span class="kpi-value" id="kpiFarthest">–</span></div>
+        </div>
+        <div class="bar bar-audit" aria-hidden="true"><div class="seg seg-clean" id="barInside"></div><div class="seg seg-denied" id="barDenied"></div><div class="seg seg-drift" id="barDrift"></div><div class="seg seg-confirmed" id="barConfirmed"></div></div>
+        <p class="bar-legend"><span><i class="seg-clean"></i>Clean Inside</span><span><i class="seg-denied"></i>Denied — Poor GPS Accuracy</span><span><i class="seg-drift"></i>GPS Drift</span><span><i class="seg-confirmed"></i>Confirmed Outside</span></p>
+        <p class="hint" id="summaryNote"></p>
+      </section>
+
+      <section class="card accuracy" aria-live="polite">
+        <h2>Bad-Punch Audit Breakdown</h2>
+        <p class="hint" id="accThresholdNote"></p>
+        <p class="hint"><em>Clean Inside</em>: inside the geofence with acceptable GPS accuracy. <em>Denied — Poor GPS Accuracy</em>: GPS accuracy worse than the threshold, even if the position looks inside. <em>Outside — Within Accuracy Margin (GPS Drift)</em>: outside, but the accuracy circle reaches back inside. <em>Confirmed Outside</em>: outside even after GPS uncertainty.</p>
+        <div class="kpis">
+          <div class="kpi kpi-good"><span class="kpi-label">Clean Inside</span><span class="kpi-value" id="accClean">–</span></div>
+          <div class="kpi kpi-bad"><span class="kpi-label">Bad punches (total)</span><span class="kpi-value" id="accBad">–</span></div>
+          <div class="kpi kpi-denied"><span class="kpi-label">Denied — Poor GPS Accuracy</span><span class="kpi-value" id="accDenied">–</span><span class="kpi-sub" id="accDeniedNote"></span></div>
+          <div class="kpi kpi-warn"><span class="kpi-label">Outside — Within Accuracy Margin (GPS Drift)</span><span class="kpi-value" id="accDrift">–</span></div>
+          <div class="kpi kpi-bad"><span class="kpi-label">Confirmed Outside</span><span class="kpi-value" id="accConfirmed">–</span></div>
+          <div class="kpi"><span class="kpi-label">Outside punches (by position)</span><span class="kpi-value" id="accOutside">–</span></div>
+          <div class="kpi" id="accUnknownRow"><span class="kpi-label">Unknown Accuracy</span><span class="kpi-value" id="accUnknown">–</span></div>
+          <div class="kpi"><span class="kpi-label">Avg GPS accuracy · outside</span><span class="kpi-value" id="accAvgOutside">–</span></div>
+          <div class="kpi"><span class="kpi-label">Avg GPS accuracy · inside</span><span class="kpi-value" id="accAvgInside">–</span></div>
+        </div>
+
+        <h3 class="sub-head">Bad-punch audit</h3>
+        <fieldset class="field">
+          <legend class="sr-only">Accuracy verdict filter</legend>
+          <div class="segmented" role="radiogroup" aria-label="Accuracy verdict filter">
+            <label><input type="radio" name="verdict" value="ALL" checked /> All Bad</label>
+            <label><input type="radio" name="verdict" value="denied" /> Denied — Poor GPS Accuracy</label>
+            <label><input type="radio" name="verdict" value="confirmed" /> Confirmed Outside</label>
+            <label><input type="radio" name="verdict" value="drift" /> GPS Drift</label>
+          </div>
+        </fieldset>
+        <p class="hint" id="anomalyCount"></p>
+        <div class="preview-wrap anomaly-wrap">
+          <table class="anomaly-table">
+            <thead><tr><th>Punch</th><th>Site</th><th>Time</th><th>Distance (m)</th><th>Past edge (m)</th><th>Accuracy</th><th>Audit Class</th></tr></thead>
+            <tbody id="anomalyBody"></tbody>
+          </table>
+        </div>
+        <button type="button" id="anomalyMoreBtn" class="btn btn-ghost" hidden>Show all</button>
+      </section>
+
+      <section class="card legend">
+        <h2>Legend</h2>
+        <p><span class="dot dot-in"></span> Clean Inside</p>
+        <p><span class="dot dot-denied"></span> Denied — Poor GPS Accuracy</p>
+        <p><span class="dot dot-band"></span> Outside — Within Accuracy Margin (GPS Drift)</p>
+        <p><span class="dot dot-out"></span> Confirmed Outside</p>
+        <p><span class="dot dot-unknown"></span> Unknown Accuracy</p>
+        <p><span class="ring"></span> Geofence boundary</p>
+        <p><span class="heat-swatch heat-l1" id="legendHeat1"></span> In Punches heat</p>
+        <p><span class="heat-swatch heat-l2"></span> Out Punches heat (when Both is shown)</p>
+      </section>
+    </aside>
+
+    <!-- ============ RIGHT: the map ============ -->
+    <section class="map-wrap" aria-label="Map">
+      <div id="map"></div>
+      <div id="simplePlot" class="simple-plot" hidden aria-label="Simple coordinate plot"></div>
+      <div id="mapMessage" class="map-message" hidden></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    All sites, employees, coordinates and punches on this page are <strong>fictional and randomly generated</strong>.
+    This demo recreates a support-side visualization concept without using any employer or client data.
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
